@@ -57,6 +57,10 @@ export function App({ config, session, device }: AppProps) {
   const onPhone = device.mobile
   const pageUrl = liveUrl(config, window.location.origin)
   const storeUrl = installUrl(config, device.platform)
+  // The app is the way on from this phone - unless there's none to get for
+  // it: an iPhone before Mela is on the App Store (no IOS_INSTALL_URL) joins
+  // in right here, like a computer - logging in, chat, likes, follow.
+  const appOnPhone = onPhone && !(device.platform === 'ios' && storeUrl === null)
   // Direct messages on computers; phones have them in the app.
   const messaging = user !== null && !onPhone
   const unread = useUnreadMessages(session, messaging, live.inbox)
@@ -125,7 +129,7 @@ export function App({ config, session, device }: AppProps) {
   }
 
   let dialog: ReactNode = null
-  if (asking && onPhone) {
+  if (asking && appOnPhone) {
     dialog = (
       <InstallSheet gate={asking} hostName={hostName} installUrl={storeUrl} onOpenApp={openInApp} onClose={close} />
     )
@@ -138,7 +142,7 @@ export function App({ config, session, device }: AppProps) {
     )
   }
 
-  const signIn = !onPhone && !user && (
+  const signIn = !appOnPhone && !user && (
     <button type="button" className="btn btn-small btn-primary" onClick={() => setGate('login')}>
       Log in
     </button>
@@ -154,7 +158,8 @@ export function App({ config, session, device }: AppProps) {
         message={state.endedMessage}
         removed={state.phase === 'banned'}
         hostName={host?.displayName ?? null}
-        onPhone={onPhone}
+        onPhone={appOnPhone}
+        showQr={!onPhone}
         installUrl={storeUrl}
         pageUrl={pageUrl}
         onOpenApp={openInApp}
@@ -293,7 +298,7 @@ export function App({ config, session, device }: AppProps) {
 
   return (
     <div className={onPhone ? 'player on-phone' : 'player'}>
-      {onPhone && <GetAppBar onOpen={openInApp} />}
+      {appOnPhone && <GetAppBar onOpen={openInApp} />}
       {main}
       {dialog}
       {inboxOpen && user && !onPhone && (

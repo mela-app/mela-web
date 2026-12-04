@@ -22,6 +22,7 @@ const config: PlayerConfig = {
 }
 const phone: Device = { platform: 'android', mobile: true, inApp: false }
 const computer: Device = { platform: 'other', mobile: false, inApp: false }
+const iPhone: Device = { platform: 'ios', mobile: true, inApp: false }
 
 // Tests play the server's part on the inbox events.
 type TestLive = Live & { inbox: ReturnType<typeof createInboxEvents> }
@@ -130,6 +131,47 @@ describe('App', () => {
       watching()
       render(<App config={config} session={signedIn()} device={phone} />)
       expect(screen.queryByRole('button', { name: /^Inbox/ })).not.toBeInTheDocument()
+    })
+  })
+
+  describe('on an iPhone, before Mela is on the App Store', () => {
+    it('has no Get the app - there is none to get - but a way to log in', () => {
+      watching()
+      render(<App config={config} session={signedOut()} device={iPhone} />)
+
+      expect(screen.queryByText('Chat, like and go live in the app')).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Log in' })).toBeInTheDocument()
+    })
+
+    it('asks them to log in to chat or like here, not for the app', async () => {
+      const live = watching()
+      render(<App config={config} session={signedOut()} device={iPhone} />)
+
+      await userEvent.click(screen.getByRole('button', { name: 'Like' }))
+
+      expect(screen.getByRole('dialog', { name: 'Log in to send likes' })).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Open in the app' })).not.toBeInTheDocument()
+      expect(live.sendLike).not.toHaveBeenCalled()
+    })
+
+    it('lets a signed-in viewer like, follow and chat right here', async () => {
+      const live = watching()
+      render(<App config={config} session={signedIn()} device={iPhone} />)
+
+      await userEvent.click(screen.getByRole('button', { name: 'Like' }))
+      await userEvent.click(screen.getByRole('button', { name: 'Follow' }))
+
+      expect(live.sendLike).toHaveBeenCalled()
+      expect(live.setFollowing).toHaveBeenCalledWith(true)
+    })
+
+    it('once it is, the app is the way on - like on Android', () => {
+      watching()
+      const listed = { ...config, iosInstallUrl: 'https://apps.apple.com/app/id123' }
+      render(<App config={listed} session={signedOut()} device={iPhone} />)
+
+      expect(screen.getByText('Chat, like and go live in the app')).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Log in' })).not.toBeInTheDocument()
     })
   })
 
