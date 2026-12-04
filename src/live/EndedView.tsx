@@ -8,7 +8,10 @@ interface EndedViewProps {
   message: string | null
   removed: boolean
   hostName: string | null
+  /** The app is the way on from this phone: open it, or get it. */
   onPhone: boolean
+  /** A computer: a QR code to get Mela on a phone. Neither on an iPhone with no app to get yet. */
+  showQr?: boolean
   installUrl: string | null
   pageUrl: string
   onOpenApp(): void
@@ -34,7 +37,7 @@ export function EndedView(props: EndedViewProps) {
             </a>
           )}
         </div>
-      ) : (
+      ) : props.showQr !== false ? (
         <div className="qr-card">
           <PhoneQr url={props.pageUrl} label="QR code to get Mela on your phone" />
           <div>
@@ -42,7 +45,7 @@ export function EndedView(props: EndedViewProps) {
             <span>Scan to get the app and catch the next live.</span>
           </div>
         </div>
-      )}
+      ) : null}
     </section>
   )
 }
