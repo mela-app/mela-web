@@ -6,7 +6,7 @@ import { CloseIcon, HeartIcon, MessageIcon, ShareIcon, StageIcon } from './compo
 import { MelaLogo } from './components/MelaLogo'
 import { Modal } from './components/Modal'
 import type { PlayerConfig } from './config'
-import { installUrl, liveUrl, openApp } from './lib/appLinks'
+import { installUrl, liveUrl, openApp, safariUrl } from './lib/appLinks'
 import type { Device } from './lib/device'
 import { compactCount } from './lib/format'
 import { useMediaQuery, useTimedNudge } from './lib/hooks'
@@ -24,6 +24,7 @@ import { useUnreadMessages } from './messages/useUnreadMessages'
 import { authCopy, type Gate } from './copy'
 import { GetAppBar } from './nudges/GetAppBar'
 import { InstallSheet } from './nudges/InstallSheet'
+import { OpenInSafariBar } from './nudges/OpenInSafariBar'
 import { PhoneQr } from './nudges/PhoneQr'
 import { StageDialog } from './nudges/StageDialog'
 
@@ -61,6 +62,8 @@ export function App({ config, session, device }: AppProps) {
   // it: an iPhone before Mela is on the App Store (no IOS_INSTALL_URL) joins
   // in right here, like a computer - logging in, chat, likes, follow.
   const appOnPhone = onPhone && !(device.platform === 'ios' && storeUrl === null)
+  // An iPhone inside another app's browser (TikTok, Instagram...): on to Safari.
+  const toSafari = device.inApp && device.platform === 'ios' ? safariUrl(window.location.href) : null
   // Direct messages on computers; phones have them in the app.
   const messaging = user !== null && !onPhone
   const unread = useUnreadMessages(session, messaging, live.inbox)
@@ -138,7 +141,16 @@ export function App({ config, session, device }: AppProps) {
   } else if (asking && !user) {
     const { title, body } = authCopy(asking, hostName)
     dialog = (
-      <AuthDialog session={session} google={google} title={title} body={body} onSignedIn={signedIn} onClose={close} />
+      <AuthDialog
+        session={session}
+        google={google}
+        title={title}
+        body={body}
+        inAppBrowser={device.inApp}
+        safariUrl={toSafari}
+        onSignedIn={signedIn}
+        onClose={close}
+      />
     )
   }
 
@@ -298,6 +310,7 @@ export function App({ config, session, device }: AppProps) {
 
   return (
     <div className={onPhone ? 'player on-phone' : 'player'}>
+      {toSafari && <OpenInSafariBar url={toSafari} />}
       {appOnPhone && <GetAppBar onOpen={openInApp} />}
       {main}
       {dialog}

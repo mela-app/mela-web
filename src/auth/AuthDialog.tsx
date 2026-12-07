@@ -22,6 +22,13 @@ interface AuthDialogProps {
   google: GoogleSignIn | null
   title: string
   body: string
+  /**
+   * Inside another app's browser (TikTok, Instagram...): Google refuses to
+   * sign in there, so Continue with Google points to Safari ([safariUrl]) -
+   * signing up with an email works where they are.
+   */
+  inAppBrowser?: boolean
+  safariUrl?: string | null
   onSignedIn(): void
   onClose(): void
 }
@@ -37,11 +44,22 @@ function failureMessage(error: unknown, loggingIn: boolean): string {
 }
 
 /**
- * Log in, or Continue with Google - which signs up someone new after their
+ * Log in, Continue with Google, or sign up with an email (confirmed by the
+ * link Firebase sends, 2026-12) - either signs up someone new after their
  * date of birth and the Terms (18+, docs/features/legal.md) and a username
- * (docs/features/auth.md). On computers, where joining in happens here.
+ * (docs/features/auth.md). On computers and iPhones, where joining in
+ * happens here.
  */
-export function AuthDialog({ session, google, title, body, onSignedIn, onClose }: AuthDialogProps) {
+export function AuthDialog({
+  session,
+  google,
+  title,
+  body,
+  inAppBrowser = false,
+  safariUrl = null,
+  onSignedIn,
+  onClose,
+}: AuthDialogProps) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [login, setLogin] = useState({ usernameOrEmail: '', password: '' })
@@ -58,6 +76,13 @@ export function AuthDialog({ session, google, title, body, onSignedIn, onClose }
   const [agreed, setAgreed] = useState(false)
   const [showAgeProblems, setShowAgeProblems] = useState(false)
   const [underAge, setUnderAge] = useState(false)
+  // Signing up with an email: its form, then "check your email".
+  const [emailStep, setEmailStep] = useState<'form' | 'sent' | null>(null)
+  const [newEmail, setNewEmail] = useState({ email: '', password: '' })
+  const [emailProblems, setEmailProblems] = useState<{ email?: string; password?: string }>({})
+  const [notice, setNotice] = useState<string | null>(null)
+  // The account's own password, for an email sign-up; a Google account has none.
+  const [signupPassword, setSignupPassword] = useState<string | null>(null)
 
   // Loaded before the click, so the browser lets Google's window open.
   useEffect(() => google?.prepare(), [google])
@@ -91,19 +116,64 @@ export function AuthDialog({ session, google, title, body, onSignedIn, onClose }
     }, true)
   }
 
+  // Google, or a confirmed email, proved who they are: in, or on to making the account.
+  const continueWithIdentity = async (token: string) => {
+    const outcome = await session.continueWithIdentity(token)
+    if (outcome.status === 'SIGNED_IN') return signedIn()
+    if (isAgeGateLocked()) return endTooYoung()
+    setLegal(await session.legalInfo())
+    setAboutYouDone(false)
+    setProfile(outcome.profile)
+    setAccount({ displayName: outcome.profile.displayName, username: outcome.profile.suggestedUsername })
+    setAvailability('available')
+  }
+
   const continueWithGoogle = (google: GoogleSignIn) =>
     void run(async () => {
+      setSignupPassword(null)
       const token = await google.signIn()
       if (!token) return
-      const outcome = await session.continueWithIdentity(token)
-      if (outcome.status === 'SIGNED_IN') return signedIn()
-      if (isAgeGateLocked()) return endTooYoung()
-      setLegal(await session.legalInfo())
-      setAboutYouDone(false)
-      setProfile(outcome.profile)
-      setAccount({ displayName: outcome.profile.displayName, username: outcome.profile.suggestedUsername })
-      setAvailability('available')
+      await continueWithIdentity(token)
     })
+
+  const submitNewEmail = (event: FormEvent) => {
+    event.preventDefault()
+    const email = newEmail.email.trim()
+    const problems = {
+      ...(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && { email: 'Enter a valid email address.' }),
+      ...(newEmail.password.length < 8 && { password: 'Use at least 8 characters.' }),
+    }
+    setEmailProblems(problems)
+    if (Object.keys(problems).length > 0 || !google) return
+    void run(async () => {
+      const confirmed = await google.startEmail(email, newEmail.password)
+      setSignupPassword(newEmail.password)
+      setNotice(null)
+      if (!confirmed) return setEmailStep('sent')
+      const token = await google.confirmedEmailToken()
+      if (token) await continueWithIdentity(token)
+    })
+  }
+
+  const confirmEmail = () => {
+    if (!google) return
+    void run(async () => {
+      setNotice(null)
+      const token = await google.confirmedEmailToken()
+      if (!token) {
+        throw new GoogleSignInError("Not confirmed yet. Tap the link in the email we sent, then tap Continue again.")
+      }
+      await continueWithIdentity(token)
+    })
+  }
+
+  const resendEmail = () => {
+    if (!google) return
+    void run(async () => {
+      await google.resendEmail()
+      setNotice('Sent again. Check your inbox and spam folder.')
+    })
+  }
 
   const changeUsername = (username: string) => {
     setAccount((current) => ({ ...current, username }))
@@ -149,6 +219,7 @@ export function AuthDialog({ session, google, title, body, onSignedIn, onClose }
           displayName: account.displayName.trim(),
           birthDate,
           acceptedLegalVersion: legal?.version ?? '',
+          ...(signupPassword && { password: signupPassword }),
         })
       } catch (failure) {
         if (failure instanceof ApiError && failure.code === 'UNDER_AGE') return endTooYoung()
@@ -172,6 +243,9 @@ export function AuthDialog({ session, google, title, body, onSignedIn, onClose }
   const cancelNewAccount = () => {
     void google?.finish()
     setProfile(null)
+    setEmailStep(null)
+    setSignupPassword(null)
+    setNotice(null)
     setError(null)
     setShown({})
     setAboutYouDone(false)
@@ -293,15 +367,115 @@ export function AuthDialog({ session, google, title, body, onSignedIn, onClose }
     )
   }
 
+  if (google && emailStep === 'sent') {
+    return (
+      <Modal labelledBy="auth-title" onClose={onClose}>
+        <MelaLogo className="sheet-logo" />
+        <h2 id="auth-title">Check your email</h2>
+        <p className="modal-body">
+          We sent a link to <strong>{newEmail.email.trim()}</strong>. Tap it to confirm it&apos;s you, then come back
+          here and tap Continue. Can&apos;t find it? Look in your spam folder.
+        </p>
+        {error && (
+          <p className="form-error" role="alert">
+            {error}
+          </p>
+        )}
+        {notice && (
+          <p className="field-note" role="status">
+            {notice}
+          </p>
+        )}
+        <div className="modal-actions">
+          <button type="button" className="btn btn-primary btn-block" disabled={busy} onClick={confirmEmail}>
+            {busy ? 'Checking…' : "I've confirmed - Continue"}
+          </button>
+          <button type="button" className="btn btn-quiet btn-block" disabled={busy} onClick={resendEmail}>
+            Send the link again
+          </button>
+          <button type="button" className="btn btn-text btn-block" disabled={busy} onClick={cancelNewAccount}>
+            Use a different email
+          </button>
+        </div>
+      </Modal>
+    )
+  }
+
+  if (google && emailStep === 'form') {
+    return (
+      <Modal labelledBy="auth-title" onClose={onClose}>
+        <MelaLogo className="sheet-logo" />
+        <h2 id="auth-title">Sign up with email</h2>
+        <p className="modal-body">We&apos;ll email you a link to confirm it&apos;s yours.</p>
+        <form className="auth-form" onSubmit={submitNewEmail} noValidate>
+          <Field label="Email" problem={emailProblems.email}>
+            <input
+              name="email"
+              type="email"
+              autoComplete="email"
+              value={newEmail.email}
+              onChange={(event) => setNewEmail({ ...newEmail, email: event.target.value })}
+            />
+          </Field>
+          <Field label="Choose a password" problem={emailProblems.password} note="At least 8 characters">
+            <input
+              name="new-password"
+              type="password"
+              autoComplete="new-password"
+              value={newEmail.password}
+              onChange={(event) => setNewEmail({ ...newEmail, password: event.target.value })}
+            />
+          </Field>
+          {error && (
+            <p className="form-error" role="alert">
+              {error}
+            </p>
+          )}
+          <button type="submit" className="btn btn-primary btn-block" disabled={busy}>
+            {busy ? 'Sending…' : 'Send the link'}
+          </button>
+          <button type="button" className="btn btn-text btn-block" disabled={busy} onClick={cancelNewAccount}>
+            Back
+          </button>
+        </form>
+      </Modal>
+    )
+  }
+
   return (
     <Modal labelledBy="auth-title" onClose={onClose}>
       <MelaLogo className="sheet-logo" />
       <h2 id="auth-title">{title}</h2>
       <p className="modal-body">{body}</p>
 
-      {google ? (
+      {google && !inAppBrowser && (
         <button type="button" className="btn btn-google btn-block" disabled={busy} onClick={() => continueWithGoogle(google)}>
           <GoogleMark /> Continue with Google
+        </button>
+      )}
+      {google && inAppBrowser && (
+        <p className="auth-note">
+          Continue with Google doesn&apos;t work inside this app.{' '}
+          {safariUrl ? (
+            <>
+              <a href={safariUrl}>Open in Safari</a> to use it, or sign up with your email here.
+            </>
+          ) : (
+            'Open this page in your browser to use it, or sign up with your email here.'
+          )}
+        </p>
+      )}
+      {google ? (
+        <button
+          type="button"
+          className="btn btn-quiet btn-block"
+          disabled={busy}
+          onClick={() => {
+            setError(null)
+            setEmailStep('form')
+          }}
+        >
+          Sign up with email
         </button>
       ) : (
         <p className="auth-note">New to Mela? Sign up in the app, then log in here.</p>

@@ -165,6 +165,20 @@ describe('App', () => {
       expect(live.setFollowing).toHaveBeenCalledWith(true)
     })
 
+    it("inside TikTok's browser, offers Safari - and doesn't on Safari itself", () => {
+      // Tried already this tab: the test page stays where it is.
+      window.sessionStorage.setItem('mela.web.safariTried', '1')
+      watching()
+      const { unmount } = render(
+        <App config={config} session={signedOut()} device={{ ...iPhone, inApp: true }} />,
+      )
+      expect(screen.getByRole('region', { name: 'Open in Safari' })).toBeInTheDocument()
+      unmount()
+
+      render(<App config={config} session={signedOut()} device={iPhone} />)
+      expect(screen.queryByRole('region', { name: 'Open in Safari' })).not.toBeInTheDocument()
+    })
+
     it('once it is, the app is the way on - like on Android', () => {
       watching()
       const listed = { ...config, iosInstallUrl: 'https://apps.apple.com/app/id123' }

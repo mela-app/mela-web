@@ -25,6 +25,8 @@ export interface NewAccount {
   birthDate: string
   /** The Terms/Privacy version agreed to. */
   acceptedLegalVersion: string
+  /** An email sign-up's own password; an account made with Google has none. */
+  password?: string
 }
 
 // Only after a sign-in here does a visit ask the API for a session.
