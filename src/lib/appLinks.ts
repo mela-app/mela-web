@@ -19,6 +19,15 @@ export function openInAppUrl(config: PlayerConfig, platform: Platform, inApp = f
   return `${config.appScheme}://${path}`
 }
 
+/**
+ * This page in Safari, from another app's browser on an iPhone (TikTok,
+ * Instagram...): iOS opens an `x-safari-https://` link in Safari - where that
+ * app's browser lets it.
+ */
+export function safariUrl(href: string): string {
+  return href.replace(/^(https?):\/\//i, 'x-safari-$1://')
+}
+
 /** Where to get the app on this phone - null when there's nowhere set. */
 export function installUrl(config: PlayerConfig, platform: Platform): string | null {
   if (platform === 'android') return config.androidInstallUrl

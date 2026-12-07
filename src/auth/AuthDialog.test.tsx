@@ -19,9 +19,11 @@ const newcomer: IdentityOutcome = {
 function setup({
   session = {},
   google = fakeGoogle(),
+  inAppBrowser = false,
 }: {
   session?: Partial<Pick<WebSession, 'login' | 'continueWithIdentity' | 'createAccount' | 'legalInfo'>>
   google?: GoogleSignIn | null
+  inAppBrowser?: boolean
 } = {}) {
   const fake = {
     login: vi.fn(async () => undefined),
@@ -38,6 +40,8 @@ function setup({
       google={google}
       title="Log in to chat with Abebe"
       body="Watching is free."
+      inAppBrowser={inAppBrowser}
+      safariUrl={inAppBrowser ? 'x-safari-https://mela.example/live/1' : null}
       onSignedIn={onSignedIn}
       onClose={onClose}
     />,
@@ -51,6 +55,9 @@ function fakeGoogle(token: string | null = 'google-token') {
     signIn: vi.fn(async () => token),
     currentToken: vi.fn(async () => 'fresh-token'),
     finish: vi.fn(async () => undefined),
+    startEmail: vi.fn(async () => false),
+    resendEmail: vi.fn(async () => undefined),
+    confirmedEmailToken: vi.fn(async (): Promise<string | null> => 'email-token'),
   } satisfies GoogleSignIn
 }
 
@@ -246,6 +253,92 @@ describe('AuthDialog', () => {
 
     expect(screen.queryByRole('button', { name: 'Continue with Google' })).not.toBeInTheDocument()
     expect(screen.getByText('New to Mela? Sign up in the app, then log in here.')).toBeInTheDocument()
+  })
+
+  describe('signing up with an email', () => {
+    async function sendLink(user: ReturnType<typeof userEvent.setup>, email = 'sara@example.com') {
+      await user.click(screen.getByRole('button', { name: 'Sign up with email' }))
+      await user.type(screen.getByLabelText('Email'), email)
+      await user.type(screen.getByLabelText('Choose a password'), 'a-good-password')
+      await user.click(screen.getByRole('button', { name: 'Send the link' }))
+    }
+
+    it('emails a link, then makes the account with its own password once it is confirmed', async () => {
+      const { session, google, onSignedIn, user } = setup({
+        session: { continueWithIdentity: vi.fn(async () => newcomer) },
+      })
+
+      await sendLink(user)
+      expect(google?.startEmail).toHaveBeenCalledWith('sara@example.com', 'a-good-password')
+      expect(screen.getByRole('heading', { name: 'Check your email' })).toBeInTheDocument()
+      expect(screen.getByText('sara@example.com')).toBeInTheDocument()
+
+      await user.click(screen.getByRole('button', { name: "I've confirmed - Continue" }))
+      expect(session.continueWithIdentity).toHaveBeenCalledWith('email-token')
+      await passAboutYou(user)
+      await user.click(screen.getByRole('button', { name: 'Create account' }))
+
+      expect(session.createAccount).toHaveBeenCalledWith(expect.objectContaining({ password: 'a-good-password' }))
+      expect(onSignedIn).toHaveBeenCalledOnce()
+    })
+
+    it('says so while the link has not been tapped yet, and sends it again', async () => {
+      const google = fakeGoogle()
+      google.confirmedEmailToken.mockResolvedValue(null)
+      const { session, user } = setup({ google })
+      await sendLink(user)
+
+      await user.click(screen.getByRole('button', { name: "I've confirmed - Continue" }))
+      expect(await screen.findByRole('alert')).toHaveTextContent('Not confirmed yet.')
+      expect(session.continueWithIdentity).not.toHaveBeenCalled()
+
+      await user.click(screen.getByRole('button', { name: 'Send the link again' }))
+      expect(google.resendEmail).toHaveBeenCalled()
+      expect(await screen.findByText(/Sent again/)).toBeInTheDocument()
+    })
+
+    it('goes straight on when the email was confirmed before', async () => {
+      const google = fakeGoogle()
+      google.startEmail.mockResolvedValue(true)
+      const { session, onSignedIn, user } = setup({ google })
+
+      await sendLink(user)
+
+      expect(session.continueWithIdentity).toHaveBeenCalledWith('email-token')
+      expect(onSignedIn).toHaveBeenCalledOnce()
+    })
+
+    it('checks the email and password before sending', async () => {
+      const { google, user } = setup()
+      await user.click(screen.getByRole('button', { name: 'Sign up with email' }))
+      await user.type(screen.getByLabelText('Email'), 'not-an-email')
+      await user.type(screen.getByLabelText('Choose a password'), 'short')
+      await user.click(screen.getByRole('button', { name: 'Send the link' }))
+
+      expect(screen.getByText('Enter a valid email address.')).toBeInTheDocument()
+      expect(screen.getByText('Use at least 8 characters.')).toBeInTheDocument()
+      expect(google?.startEmail).not.toHaveBeenCalled()
+    })
+
+    it("a Google sign-up after it isn't given the password", async () => {
+      const { session, user } = setup({ session: { continueWithIdentity: vi.fn(async () => newcomer) } })
+      await user.click(screen.getByRole('button', { name: 'Continue with Google' }))
+      await passAboutYou(user)
+      await user.click(screen.getByRole('button', { name: 'Create account' }))
+
+      expect(session.createAccount).toHaveBeenCalledWith(expect.not.objectContaining({ password: expect.anything() }))
+    })
+  })
+
+  it("inside another app's browser, points Google sign-in to Safari and keeps email sign-up", () => {
+    setup({ inAppBrowser: true })
+
+    expect(screen.queryByRole('button', { name: 'Continue with Google' })).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Open in Safari' })).toHaveAttribute(
+      'href',
+      'x-safari-https://mela.example/live/1',
+    )
+    expect(screen.getByRole('button', { name: 'Sign up with email' })).toBeInTheDocument()
   })
 
   it('closes on Escape', async () => {
